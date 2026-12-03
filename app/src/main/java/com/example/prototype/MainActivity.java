@@ -2,23 +2,18 @@ package com.example.prototype;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.media.projection.MediaProjectionManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
-import android.view.ViewGroup;
+import android.provider.Settings;
+import android.view.Gravity;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-
-import java.io.File;
+import android.widget.Toast;
 
 public class MainActivity extends Activity {
-    private static final int REQUEST_CAPTURE = 100;
-
-    private ImageView preview;
-    private TextView status;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -26,43 +21,55 @@ public class MainActivity extends Activity {
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding  (24, 24, 24, 24);
+        layout.setPadding(dp(24), dp(60), dp(24), dp(24));
+        layout.setBackgroundColor(Color.rgb(14, 16, 23));
 
-        status = new TextView(this);
-        status.setTextSize(17);
-        status.setText(
-                "Нажми кнопку и разреши захват. " +
-                "Через 5 секунд сохранится один кадр."
+        TextView title = new TextView(this);
+        title.setText("Тёмное меню");
+        title.setTextSize(28);
+        title.setTextColor(Color.WHITE);
+        title.setGravity(Gravity.CENTER);
+        layout.addView(title);
+
+        TextView description = new TextView(this);
+        description.setText(
+                "Плавающее меню можно свернуть в кнопку. " +
+                "Для работы нужно разрешение на отображение поверх приложений."
         );
-        layout.addView(status);
+        description.setTextColor(Color.rgb(170, 177, 195));
+        description.setTextSize(16);
+        description.setPadding(0, dp(18), 0, dp(24));
+        layout.addView(description);
 
-        Button captureButton = new Button(this);
-        captureButton.setText("Сделать тестовый кадр");
-        captureButton.setOnClickListener(view -> requestCapture());
-        layout.addView(captureButton);
+        Button permissionButton = makeButton("Разрешить поверх приложений");
+        permissionButton.setOnClickListener(v -> {
+            Intent intent = new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())
+            );
+            startActivity(intent);
+        });
+        layout.addView(permissionButton);
 
-        Button refreshButton = new Button(this);
-        refreshButton.setText("Показать последний кадр");
-        refreshButton.setOnClickListener(view -> showLastCapture());
-        layout.addView(refreshButton);
+        Button startButton = makeButton("Открыть меню");
+        startButton.setOnClickListener(v -> {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(
+                        this,
+                        "Сначала разреши отображение поверх приложений",
+                        Toast.LENGTH_LONG
+                ).show();
+                return;
+            }
 
-        preview = new ImageView(this);
-        preview.setAdjustViewBounds(true);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            startService(new Intent(this, OverlayService.class));
+            Toast.makeText(this, "Меню открыто", Toast.LENGTH_SHORT).show();
+        });
 
-        layout.addView(preview, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1
-        ));
+        LinearLayout.LayoutParams startParams =
+                new LinearLayout.LayoutParams(-1, -2);
+        startParams.topMargin = dp(12);
+        layout.addView(startButton, startParams);
 
-        setContentView(layout);
-    }
-
-    private void requestCapture() {
-        MediaProjectionManager manager =
-                (MediaProjectionManager) getSystemService(
-                        MEDIA_PROJECTION_SERVICE
-                );
-
-        startActivityForResult(manager.createScreenCaptureIntent(),
+        Button stopButton = makeButton("Закрыть меню");
+        stopButton.setOnClickListener(v
