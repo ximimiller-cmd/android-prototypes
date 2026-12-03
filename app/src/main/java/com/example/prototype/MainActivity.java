@@ -184,3 +184,4 @@ public class MainActivity extends Activity {
                 value * getResources().getDisplayMetrics().density + 0.5f
         );
     }
+}
