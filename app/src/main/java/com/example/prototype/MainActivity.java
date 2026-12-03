@@ -3,7 +3,6 @@ package com.example.prototype;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -16,12 +15,12 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(24), dp(60), dp(24), dp(24));
+        layout.setPadding(dp(24), dp(50), dp(24), dp(24));
         layout.setBackgroundColor(Color.rgb(14, 16, 23));
 
         TextView title = new TextView(this);
@@ -33,15 +32,16 @@ public class MainActivity extends Activity {
 
         TextView description = new TextView(this);
         description.setText(
-                "Плавающее меню можно свернуть в кнопку. " +
-                "Для работы нужно разрешение на отображение поверх приложений."
+                "Плавающее меню можно свернуть в маленькую кнопку. " +
+                "Сначала разреши отображение поверх приложений."
         );
-        description.setTextColor(Color.rgb(170, 177, 195));
+        description.setTextColor(Color.rgb(180, 186, 200));
         description.setTextSize(16);
-        description.setPadding(0, dp(18), 0, dp(24));
+        description.setPadding(0, dp(20), 0, dp(20));
         layout.addView(description);
 
-        Button permissionButton = makeButton("Разрешить поверх приложений");
+        Button permissionButton = new Button(this);
+        permissionButton.setText("Разрешение поверх приложений");
         permissionButton.setOnClickListener(v -> {
             Intent intent = new Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -51,25 +51,33 @@ public class MainActivity extends Activity {
         });
         layout.addView(permissionButton);
 
-        Button startButton = makeButton("Открыть меню");
+        Button startButton = new Button(this);
+        startButton.setText("Открыть меню");
         startButton.setOnClickListener(v -> {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(
                         this,
-                        "Сначала разреши отображение поверх приложений",
+                        "Сначала выдай разрешение",
                         Toast.LENGTH_LONG
                 ).show();
                 return;
             }
 
             startService(new Intent(this, OverlayService.class));
-            Toast.makeText(this, "Меню открыто", Toast.LENGTH_SHORT).show();
         });
+        layout.addView(startButton);
 
-        LinearLayout.LayoutParams startParams =
-                new LinearLayout.LayoutParams(-1, -2);
-        startParams.topMargin = dp(12);
-        layout.addView(startButton, startParams);
+        Button stopButton = new Button(this);
+        stopButton.setText("Закрыть меню");
+        stopButton.setOnClickListener(v ->
+                stopService(new Intent(this, OverlayService.class))
+        );
+        layout.addView(stopButton);
 
-        Button stopButton = makeButton("Закрыть меню");
-        stopButton.setOnClickListener(v
+        setContentView(layout);
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}
