@@ -3,6 +3,12 @@
     <uses-permission
         android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE" />
+
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -24,9 +30,26 @@
             </intent-filter>
         </activity>
 
+        <!-- Отдельный значок для теста захвата -->
+        <activity
+            android:name=".CaptureActivity"
+            android:label="VOSIB Захват"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".OverlayService"
             android:exported="false" />
+
+        <service
+            android:name=".CaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
     </application>
 </manifest>
