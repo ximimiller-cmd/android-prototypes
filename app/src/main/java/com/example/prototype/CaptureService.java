@@ -1,139 +1,332 @@
 package com.example.prototype;
 
-import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
 import android.content.Intent;
-import android.graphics.BitmapFactory;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
-import android.os.Bundle;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
+import android.view.WindowManager;
+import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
 
-public class CaptureActivity extends Activity {
+public class CaptureService extends Service {
 
-    private static final int REQUEST_CAPTURE = 100;
+    private static final String CHANNEL_ID = "capture_test";
+    private static final int NOTIFICATION_ID = 101;
 
-    private TextView status;
-    private ImageView preview;
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    private MediaProjection projection;
+    private VirtualDisplay virtualDisplay;
+    private ImageReader imageReader;
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(24, 24, 24, 24);
+    private long captureAfter;
+    private boolean saved = false;
+    private boolean started = false;
 
-        status = new TextView(this);
-        status.setTextSize(16);
-        status.setText(
-                "Тест захвата одного кадра.\n" +
-                "После разрешения открой игру за 5 секунд."
-        );
-        layout.addView(status);
-
-        Button start = new Button(this);
-        start.setText("Начать тест захвата");
-        start.setOnClickListener(v -> requestCapture());
-        layout.addView(start);
-
-        Button refresh = new Button(this);
-        refresh.setText("Показать последний кадр");
-        refresh.setOnClickListener(v -> showLastCapture());
-        layout.addView(refresh);
-
-        preview = new ImageView(this);
-        preview.setAdjustViewBounds(true);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-
-        layout.addView(
-                preview,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        0,
-                        1
-                )
-        );
-
-        setContentView(layout);
-    }
+    private final MediaProjection.Callback projectionCallback =
+            new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    stopSelf();
+                }
+            };
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        showLastCapture();
-    }
-
-    private void requestCapture() {
-        MediaProjectionManager manager =
-                (MediaProjectionManager)
-                        getSystemService(MEDIA_PROJECTION_SERVICE);
-
-        if (manager == null) {
-            status.setText("Служба захвата недоступна.");
-            return;
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (started) {
+            return START_NOT_STICKY;
         }
 
-        startActivityForResult(
-                manager.createScreenCaptureIntent(),
-                REQUEST_CAPTURE
-        );
-    }
-
-    @Override
-    protected void onActivityResult(
-            int requestCode,
-            int resultCode,
-            Intent data
-    ) {
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (requestCode != REQUEST_CAPTURE) {
-            return;
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
-        if (resultCode != RESULT_OK || data == null) {
-            status.setText("Разрешение на захват не получено.");
-            return;
+        int resultCode = intent.getIntExtra("resultCode", 0);
+
+        @SuppressWarnings("deprecation")
+        Intent resultData = intent.getParcelableExtra("resultData");
+
+        if (resultData == null) {
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
-        // Убираем старый кадр, чтобы не перепутать с новым.
-        new File(getFilesDir(), "capture.png").delete();
-        preview.setImageDrawable(null);
-
-        Intent service = new Intent(this, CaptureService.class);
-        service.putExtra("resultCode", resultCode);
-        service.putExtra("resultData", data);
+        started = true;
 
         try {
-            startForegroundService(service);
-            status.setText(
-                    "Захват запущен. Открой игру, подожди " +
-                    "несколько секунд и вернись сюда."
+            startCaptureForeground();
+
+            MediaProjectionManager manager =
+                    (MediaProjectionManager)
+                            getSystemService(MEDIA_PROJECTION_SERVICE);
+
+            if (manager == null) {
+                throw new IllegalStateException(
+                        "Служба захвата недоступна"
+                );
+            }
+
+            projection = manager.getMediaProjection(
+                    resultCode,
+                    resultData
             );
-        } catch (RuntimeException e) {
-            status.setText("Не удалось запустить захват: " + e.getMessage());
+
+            if (projection == null) {
+                throw new IllegalStateException(
+                        "Не удалось получить разрешение на захват"
+                );
+            }
+
+            projection.registerCallback(
+                    projectionCallback,
+                    handler
+            );
+
+            startProjection();
+
+            // Останавливаем тест, если кадр не пришёл за 20 секунд.
+            handler.postDelayed(() -> {
+                if (!saved) {
+                    Toast.makeText(
+                            this,
+                            "Не удалось получить кадр",
+                            Toast.LENGTH_LONG
+                    ).show();
+
+                    stopSelf();
+                }
+            }, 20000);
+
+        } catch (Exception e) {
+            Toast.makeText(
+                    this,
+                    "Ошибка захвата: " + e.getMessage(),
+                    Toast.LENGTH_LONG
+            ).show();
+
+            stopSelf();
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    private void startCaptureForeground() {
+        NotificationManager manager =
+                (NotificationManager)
+                        getSystemService(NOTIFICATION_SERVICE);
+
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "Тест захвата экрана",
+                NotificationManager.IMPORTANCE_LOW
+        );
+
+        manager.createNotificationChannel(channel);
+
+        Notification notification = new Notification.Builder(
+                this,
+                CHANNEL_ID
+        )
+                .setContentTitle("VOSIB: тест захвата")
+                .setContentText(
+                        "Через несколько секунд сохранится кадр"
+                )
+                .setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setOngoing(true)
+                .build();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            );
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
         }
     }
 
-    private void showLastCapture() {
-        File file = new File(getFilesDir(), "capture.png");
+    private void startProjection() {
+        WindowManager wm =
+                (WindowManager) getSystemService(WINDOW_SERVICE);
 
-        if (!file.exists()) {
-            return;
+        int width;
+        int height;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Rect bounds = wm.getMaximumWindowMetrics().getBounds();
+            width = bounds.width();
+            height = bounds.height();
+        } else {
+            DisplayMetrics metrics = new DisplayMetrics();
+
+            @SuppressWarnings("deprecation")
+            android.view.Display display = wm.getDefaultDisplay();
+
+            display.getRealMetrics(metrics);
+            width = metrics.widthPixels;
+            height = metrics.heightPixels;
         }
 
-        preview.setImageBitmap(
-                BitmapFactory.decodeFile(file.getAbsolutePath())
+        int density =
+                getResources().getDisplayMetrics().densityDpi;
+
+        imageReader = ImageReader.newInstance(
+                width,
+                height,
+                PixelFormat.RGBA_8888,
+                2
         );
 
-        status.setText(
-                "Последний кадр сохранён. " +
-                "Проверь, видно ли на нём игру."
+        captureAfter = SystemClock.elapsedRealtime() + 5000;
+
+        imageReader.setOnImageAvailableListener(reader -> {
+            Image image = null;
+
+            try {
+                image = reader.acquireLatestImage();
+
+                if (image == null || saved) {
+                    return;
+                }
+
+                if (SystemClock.elapsedRealtime() < captureAfter) {
+                    return;
+                }
+
+                saved = true;
+                saveImage(image);
+
+                Toast.makeText(
+                        this,
+                        "Кадр сохранён. Вернись в VOSIB Захват.",
+                        Toast.LENGTH_LONG
+                ).show();
+
+                stopSelf();
+
+            } catch (Exception e) {
+                Toast.makeText(
+                        this,
+                        "Ошибка сохранения: " + e.getMessage(),
+                        Toast.LENGTH_LONG
+                ).show();
+
+                stopSelf();
+
+            } finally {
+                if (image != null) {
+                    image.close();
+                }
+            }
+        }, handler);
+
+        virtualDisplay = projection.createVirtualDisplay(
+                "VOSIB Capture",
+                width,
+                height,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.getSurface(),
+                null,
+                handler
         );
+    }
+
+    private void saveImage(Image image) throws Exception {
+        Image.Plane plane = image.getPlanes()[0];
+        ByteBuffer buffer = plane.getBuffer();
+
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int pixelStride = plane.getPixelStride();
+        int rowStride = plane.getRowStride();
+
+        int paddedWidth = width
+                + (rowStride - pixelStride * width) / pixelStride;
+
+        Bitmap padded = Bitmap.createBitmap(
+                paddedWidth,
+                height,
+                Bitmap.Config.ARGB_8888
+        );
+
+        padded.copyPixelsFromBuffer(buffer);
+
+        Bitmap cropped = Bitmap.createBitmap(
+                padded,
+                0,
+                0,
+                width,
+                height
+        );
+
+        File file = new File(getFilesDir(), "capture.png");
+
+        try (FileOutputStream stream = new FileOutputStream(file)) {
+            if (!cropped.compress(
+                    Bitmap.CompressFormat.PNG,
+                    100,
+                    stream
+            )) {
+                throw new IllegalStateException("PNG не сохранён");
+            }
+        } finally {
+            if (cropped != padded) {
+                cropped.recycle();
+            }
+
+            padded.recycle();
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+
+        if (virtualDisplay != null) {
+            virtualDisplay.release();
+            virtualDisplay = null;
+        }
+
+        if (imageReader != null) {
+            imageReader.close();
+            imageReader = null;
+        }
+
+        if (projection != null) {
+            projection.unregisterCallback(projectionCallback);
+            projection.stop();
+            projection = null;
+        }
+
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
     }
 }
